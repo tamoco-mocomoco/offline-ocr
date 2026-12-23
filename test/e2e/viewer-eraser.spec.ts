@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import {
+  captureOcrAllInput,
   captureOcrInput,
   countDiffering,
   dragOnCanvas,
@@ -47,23 +48,8 @@ async function eraseBox(page: Page, box: Box): Promise<void> {
   await dragOnCanvas(page, points);
 }
 
-/**
- * The OCR input of "OCR Entire Image" is the image plus equal edge padding on
- * every side; return it with that padding cropped off so boxes from the
- * fixture line up.
- */
-async function ocrAllInput(page: Page, nth: number): Promise<{ png: Buffer; raw: Raw }> {
-  await page.click("#btn-ocr-all");
-  const png = await captureOcrInput(page, nth);
-  const padded = await readRaw(png);
-  const pad = (padded.width - W) / 2;
-  expect(pad).toBe((padded.height - H) / 2);
-  const data = Buffer.alloc(W * H * padded.channels);
-  for (let y = 0; y < H; y++) {
-    const from = ((y + pad) * padded.width + pad) * padded.channels;
-    padded.data.copy(data, y * W * padded.channels, from, from + W * padded.channels);
-  }
-  return { png, raw: { data, width: W, height: H, channels: padded.channels } };
+function ocrAllInput(page: Page, nth: number) {
+  return captureOcrAllInput(page, nth, W, H);
 }
 
 async function setup(page: Page, bg: string, fg: string) {
