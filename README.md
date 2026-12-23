@@ -20,6 +20,7 @@ automatically copied to your clipboard. No data ever leaves your browser.
 - **PDF viewer**: open a local PDF and OCR any page you like via page navigation (password-protected PDFs not supported)
 - **Deskew & Select**: fit four corner handles to a page photographed at an angle; it's flattened before OCR (viewer)
 - **Eraser**: paint over stamps, handwritten notes or anything else you don't want OCR'd before running OCR, with Ctrl+Z undo (viewer)
+- **Brightness & Contrast**: wipe out show-through and faint stains with two sliders before running OCR (viewer)
 - **OCR history**: results are automatically saved to `chrome.storage.local` for later re-copy, edit, search, and delete
 - **Cleaning rules**: customize regex-based post-processing rules
 - Same-row detection for tables/receipts produces tab-separated output

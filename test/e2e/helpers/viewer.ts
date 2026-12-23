@@ -200,3 +200,38 @@ export async function saveForInspection(
   await sharp(png).toFile(path);
   await testInfo.attach(name, { path, contentType: "image/png" });
 }
+
+/**
+ * Click "OCR Entire Image" and return the `nth` OCR input with its edge
+ * padding (equal on every side) cropped off, so boxes from a `w`×`h` fixture
+ * line up with it.
+ */
+export async function captureOcrAllInput(
+  page: Page,
+  nth: number,
+  w: number,
+  h: number,
+): Promise<{ png: Buffer; raw: Raw }> {
+  await page.click("#btn-ocr-all");
+  const png = await captureOcrInput(page, nth);
+  const padded = await readRaw(png);
+  const pad = (padded.width - w) / 2;
+  expect(pad).toBe((padded.height - h) / 2);
+  const data = Buffer.alloc(w * h * padded.channels);
+  for (let y = 0; y < h; y++) {
+    const from = ((y + pad) * padded.width + pad) * padded.channels;
+    padded.data.copy(data, y * w * padded.channels, from, from + w * padded.channels);
+  }
+  return { png, raw: { data, width: w, height: h, channels: padded.channels } };
+}
+
+/** Move a range input (slider) to `value` the way a drag would. */
+export async function setSlider(page: Page, selector: string, value: number): Promise<void> {
+  await page.locator(selector).evaluate((el, v) => {
+    const input = el as HTMLInputElement;
+    input.value = String(v);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }, value);
+  // The viewer re-applies the adjustment on the next animation frame.
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+}

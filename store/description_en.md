@@ -15,6 +15,7 @@ All processing happens entirely in your browser. No internet connection required
 - PDF viewer — open local PDFs and OCR any page (v0.8.0+)
 - Deskew & select — for angled photos or documents with visible perspective, fit a quadrilateral with four draggable corners and OCR the unwarped result, with a live "corrected preview" updating as you drag (v0.9.0+)
 - Eraser — in the viewer, paint over stamps, handwritten notes or anything else you don't want OCR'd. Erased areas blend into the surrounding background, and Ctrl+Z undoes (v0.9.1+)
+- Brightness & contrast — in the viewer, wipe out text showing through from the back of the page or faint stains with two sliders before OCR, checking the image as you go (v0.10.0+)
 - Multilingual UI — automatically switches between Japanese and English
 
 ■ How to Use
@@ -57,6 +58,11 @@ The OCR engine and models used in this extension are based on NDLOCR, researched
 We sincerely thank the National Diet Library for making their high-accuracy Japanese OCR technology openly available.
 
 ■ Changelog
+
+v0.10.0
+- Added brightness and contrast to the viewer: when text showing through from the back of the page, or faint stains, get read as text, wipe them out with two sliders before running OCR
+- The adjusted image is used for region selection, Deskew & Select and OCR Entire Image alike, and it works together with the eraser
+- In PDFs the adjustment carries over from page to page; "Reset" brings back the original at any time
 
 v0.9.1
 - Added an eraser to the viewer: paint over stamps, handwritten notes, figures or anything else you don't want OCR'd, then run OCR

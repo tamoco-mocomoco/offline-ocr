@@ -46,6 +46,13 @@ import {
   type EraseStroke,
   type EraserSize,
 } from "./eraser";
+import {
+  NO_ADJUSTMENT,
+  adjustColor,
+  cssFilter,
+  isNoAdjustment,
+  type Adjustment,
+} from "./adjust";
 
 const t = chrome.i18n.getMessage;
 
@@ -70,6 +77,23 @@ const btnEraseUndo = document.getElementById(
 ) as HTMLButtonElement;
 const btnEraseReset = document.getElementById(
   "btn-erase-reset",
+) as HTMLButtonElement;
+const btnAdjust = document.getElementById("btn-adjust") as HTMLButtonElement;
+const adjustTools = document.getElementById("adjust-tools")!;
+const adjustBrightness = document.getElementById(
+  "adjust-brightness",
+) as HTMLInputElement;
+const adjustContrast = document.getElementById(
+  "adjust-contrast",
+) as HTMLInputElement;
+const adjustBrightnessValue = document.getElementById(
+  "adjust-brightness-value",
+) as HTMLOutputElement;
+const adjustContrastValue = document.getElementById(
+  "adjust-contrast-value",
+) as HTMLOutputElement;
+const btnAdjustReset = document.getElementById(
+  "btn-adjust-reset",
 ) as HTMLButtonElement;
 const fileInput = document.getElementById("file-input") as HTMLInputElement;
 const quadPreviewPanel = document.getElementById(
@@ -107,16 +131,21 @@ document
 
 let img: HTMLImageElement | null = null;
 let ctx: CanvasRenderingContext2D | null = null;
-// The image as OCR sees it: the loaded image plus any eraser strokes. The
-// on-screen canvas is this plus the selection UI (fill, outline, handles,
-// eraser cursor) drawn on top, so OCR and the quad preview must always read
-// from here, never from `canvas`.
+// The loaded image plus any eraser strokes, before brightness & contrast.
+// Strokes are sampled from and painted onto this layer, so their colors stay
+// right however the adjustment changes later.
+let baseCanvas: OffscreenCanvas | null = null;
+let baseCtx: OffscreenCanvasRenderingContext2D | null = null;
+// The image as OCR sees it: the base layer with brightness & contrast
+// applied. The on-screen canvas is this plus the selection UI (fill, outline,
+// handles, eraser cursor) drawn on top, so OCR and the quad preview must
+// always read from here, never from `canvas`.
 let workCanvas: OffscreenCanvas | null = null;
 let workCtx: OffscreenCanvasRenderingContext2D | null = null;
 
 // rect: rectangular selection, quad: "Deskew & select" (perspective-corrected
-// quad selection), erase: eraser.
-type ViewerMode = "idle" | "rect" | "quad" | "erase";
+// quad selection), erase: eraser, adjust: brightness & contrast.
+type ViewerMode = "idle" | "rect" | "quad" | "erase" | "adjust";
 let mode: ViewerMode = "idle";
 let dragging = false;
 let startX = 0;
@@ -139,6 +168,11 @@ const eraseLog = new EraseLog();
 let eraserSize: EraserSize = "m";
 let erasing: EraseStroke | null = null; // stroke in progress
 let eraserCursor: Point | null = null;
+
+// Brightness & contrast, kept for the whole file (every page of a PDF): a
+// document's pages usually share the same paper and scan.
+let adjustment: Adjustment = NO_ADJUSTMENT;
+let adjustRafPending = false;
 
 function pageKey(): number {
   return pdfDoc ? pdfCurrentPage : 0;
@@ -188,6 +222,7 @@ function loadImageFile(file: File): void {
   currentImageName = file.name || null;
   image.onload = () => {
     eraseLog.clearAll();
+    setAdjustment(NO_ADJUSTMENT);
     showImage(image);
     statusEl.textContent = `${image.naturalWidth}×${image.naturalHeight}`;
     URL.revokeObjectURL(url);
@@ -206,6 +241,8 @@ function showImage(image: HTMLImageElement): void {
   canvas.width = image.naturalWidth;
   canvas.height = image.naturalHeight;
   ctx = canvas.getContext("2d")!;
+  baseCanvas = new OffscreenCanvas(image.naturalWidth, image.naturalHeight);
+  baseCtx = baseCanvas.getContext("2d")!;
   workCanvas = new OffscreenCanvas(image.naturalWidth, image.naturalHeight);
   workCtx = workCanvas.getContext("2d")!;
   dropzone.style.display = "none";
@@ -214,18 +251,61 @@ function showImage(image: HTMLImageElement): void {
   btnQuadSelect.disabled = false;
   btnOcrAll.disabled = false;
   btnErase.disabled = false;
+  btnAdjust.disabled = false;
   setMode("idle");
   rebuildWorkImage();
   drawImage();
 }
 
-/** Redraw the work image from the original plus this page's eraser strokes. */
+/**
+ * Redraw the base layer from the original plus this page's eraser strokes,
+ * then the work image from it.
+ */
 function rebuildWorkImage(): void {
-  if (!workCtx || !workCanvas || !img) return;
-  workCtx.clearRect(0, 0, workCanvas.width, workCanvas.height);
-  workCtx.drawImage(img, 0, 0);
-  for (const s of eraseLog.strokes(pageKey())) paintStroke(workCtx, s);
+  if (!baseCtx || !baseCanvas || !img) return;
+  baseCtx.clearRect(0, 0, baseCanvas.width, baseCanvas.height);
+  baseCtx.drawImage(img, 0, 0);
+  for (const s of eraseLog.strokes(pageKey())) paintStroke(baseCtx, s);
+  applyAdjustment();
   updateEraserButtons();
+}
+
+/** Work image = base layer with the current brightness & contrast. */
+function applyAdjustment(): void {
+  if (!workCtx || !workCanvas || !baseCanvas) return;
+  workCtx.clearRect(0, 0, workCanvas.width, workCanvas.height);
+  workCtx.filter = cssFilter(adjustment);
+  workCtx.drawImage(baseCanvas, 0, 0);
+  workCtx.filter = "none";
+}
+
+/** Set the adjustment and sync the sliders (does not redraw). */
+function setAdjustment(next: Adjustment): void {
+  adjustment = next;
+  adjustBrightness.value = String(next.brightness);
+  adjustContrast.value = String(next.contrast);
+  adjustBrightnessValue.value = formatSlider(next.brightness);
+  adjustContrastValue.value = formatSlider(next.contrast);
+  btnAdjustReset.disabled = isNoAdjustment(next);
+}
+
+function formatSlider(v: number): string {
+  return v > 0 ? `+${v}` : String(v);
+}
+
+/** Slider moved: re-apply on the next frame (coalesces fast drags). */
+function onAdjustInput(): void {
+  setAdjustment({
+    brightness: Number(adjustBrightness.value),
+    contrast: Number(adjustContrast.value),
+  });
+  if (adjustRafPending) return;
+  adjustRafPending = true;
+  requestAnimationFrame(() => {
+    adjustRafPending = false;
+    applyAdjustment();
+    redraw();
+  });
 }
 
 /**
@@ -248,6 +328,10 @@ function setMode(next: ViewerMode): void {
   btnErase.classList.toggle("active", erasingMode);
   btnErase.setAttribute("aria-pressed", String(erasingMode));
   eraserTools.classList.toggle("active", erasingMode);
+  const adjustingMode = next === "adjust";
+  btnAdjust.classList.toggle("active", adjustingMode);
+  btnAdjust.setAttribute("aria-pressed", String(adjustingMode));
+  adjustTools.classList.toggle("active", adjustingMode);
   canvas.style.cursor =
     next === "rect"
       ? "crosshair"
@@ -301,6 +385,7 @@ async function loadPdfFile(file: File): Promise<void> {
   }
   await disposePdfDoc();
   eraseLog.clearAll();
+  setAdjustment(NO_ADJUSTMENT);
   showToast(t("statusLoading") || "読み込み中…");
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
@@ -528,20 +613,37 @@ function drawEraserCursor(): void {
 }
 
 function startStroke(p: Point): void {
-  if (!workCtx || !workCanvas) return;
+  if (!baseCtx || !baseCanvas || !workCtx) return;
   const radius = eraserRadius(eraserSize, displayScale());
   // Fill with the surrounding background so the erased patch blends in
-  // instead of leaving an edge for DEIM to detect.
-  const s = samplingRect(p, radius, workCanvas.width, workCanvas.height);
-  const color = dominantColor(workCtx.getImageData(s.x, s.y, s.w, s.h).data);
+  // instead of leaving an edge for DEIM to detect. Sampled from the base
+  // layer (before brightness & contrast) so the stored color stays right if
+  // the adjustment changes later.
+  const s = samplingRect(p, radius, baseCanvas.width, baseCanvas.height);
+  const color = dominantColor(baseCtx.getImageData(s.x, s.y, s.w, s.h).data);
   erasing = { points: [p], radius, color };
-  paintStroke(workCtx, erasing);
+  paintStrokeOnBothLayers(0);
 }
 
 function extendStroke(p: Point): void {
-  if (!workCtx || !erasing) return;
+  if (!erasing) return;
   erasing.points.push(p);
-  paintStroke(workCtx, erasing, erasing.points.length - 1);
+  paintStrokeOnBothLayers(erasing.points.length - 1);
+}
+
+/**
+ * Paint the stroke in progress onto the base layer, and onto the work image
+ * in the adjusted color — the same pixels re-applying the filter to the whole
+ * image would give, without redrawing it on every mouse move.
+ */
+function paintStrokeOnBothLayers(fromIndex: number): void {
+  if (!baseCtx || !workCtx || !erasing) return;
+  paintStroke(baseCtx, erasing, fromIndex);
+  paintStroke(
+    workCtx,
+    { ...erasing, color: adjustColor(erasing.color, adjustment) },
+    fromIndex,
+  );
 }
 
 function finishStroke(): void {
@@ -960,6 +1062,32 @@ for (const btn of eraserSizeButtons) {
 
 btnEraseUndo.addEventListener("click", () => undoErase());
 btnEraseReset.addEventListener("click", () => resetErase());
+
+btnAdjust.addEventListener("click", () => {
+  if (!img) return;
+  btnAdjust.blur();
+  if (mode === "adjust") {
+    setMode("idle");
+    drawImage();
+    statusEl.textContent = `${canvas.width}×${canvas.height}`;
+    return;
+  }
+  setMode("adjust");
+  drawImage();
+  statusEl.textContent =
+    t("viewerAdjustHint") ||
+    "裏写りや薄い汚れは、明るさとコントラストを上げると消せます（上げすぎると文字も消えます / Escで終了）";
+});
+
+adjustBrightness.addEventListener("input", onAdjustInput);
+adjustContrast.addEventListener("input", onAdjustInput);
+
+btnAdjustReset.addEventListener("click", () => {
+  btnAdjustReset.blur();
+  setAdjustment(NO_ADJUSTMENT);
+  applyAdjustment();
+  redraw();
+});
 fileInput.addEventListener("change", () => {
   const file = fileInput.files?.[0];
   if (file) loadFile(file);

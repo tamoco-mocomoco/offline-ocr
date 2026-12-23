@@ -2,6 +2,15 @@
 
 [日本語版はこちら](CHANGELOG_ja.md)
 
+## v0.10.0 (2026-12-23)
+
+- **Brightness & Contrast in the viewer**. When text showing through from the back of the page, or faint stains, get read as text, you can now wipe them out with two sliders before running OCR
+  - The image updates as you drag, so you can judge the result by eye. "Reset" brings back the original
+  - The adjusted image is what "Start Selection", "Deskew & Select" and "OCR Entire Image" all read
+  - Works together with the eraser: whichever you use first, erased areas keep matching the background
+  - In PDFs the adjustment carries over from page to page. Opening a new file starts fresh
+  - Pushing it too far washes out the real text as well. Text that is merely faint all over is usually read fine without any adjustment
+
 ## v0.9.1 (2026-10-04)
 
 - **Eraser in the viewer**. Paint over anything you don't want OCR'd — stamps, handwritten notes, figures, page numbers — before running OCR. Areas a single rectangle can't express ("everything except this part") now take one erase plus "OCR Entire Image"
